@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>P2P 筆圧対応お絵描きボード</title>
+    <style>
+        body { font-family: sans-serif; background: #fafafa; margin: 20px; color: #333; }
+        .setup-box { background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        textarea { width: 100%; height: 60px; font-family: monospace; font-size: 11px; margin: 5px 0; box-sizing: border-box; }
+        button { background: #007bff; color: white; border: none; padding: 8px 15px; border-radius: 4px; cursor: pointer; font-weight: bold; margin-right: 5px; }
+        button:hover { background: #0056b3; }
+        
+        /* ツールバーのスタイル */
+        .toolbar { background: #eee; padding: 10px; border-radius: 6px; margin-bottom: 15px; display: flex; gap: 15px; align-items: center; }
+        .tool-btn { background: white; color: #333; border: 1px solid #ccc; padding: 5px 10px; border-radius: 4px; }
+        .tool-btn.active { background: #333; color: white; border-color: #333; }
+
+        /* キャンバス配置（ご提示のイメージ通り横並び） */
+        .canvas-container { display: flex; gap: 15px; align-items: flex-start; }
+        .canvas-wrapper { position: relative; }
+        .canvas-label { font-size: 12px; font-weight: bold; margin-bottom: 5px; text-align: center; }
+        
+        canvas { background: white; display: block; touch-action: none; /* スマホ・タブレットのスクロール防止 */ }
+        #myCanvas { border: 3px solid #000000; }     /* 黒枠：自分専用 */
+        #peerCanvas { border: 3px solid #ccc; background: #f1f1f1; } /* 相手の専用（閲覧用） */
+        #publicCanvas { border: 3px solid #ff0000; }   /* 赤枠：全員共有 */
+        
+        .status { font-weight: bold; color: #dc3545; margin-bottom: 10px; }
+        .connected { color: #28a745; }
+    </style>
+</head>
+<body>
+
+    <h2>P2P 筆圧対応お絵描き</h2>
+    
+    <div class="setup-box">
+        <div id="status" class="status">状態: 未接続</div>
+        <textarea id="sdpArea" placeholder="ここに接続情報を貼り付け、またはコピーします"></textarea>
+        <div>
+            <button onclick="initHost()">【1】ホストとして接続作成</button>
+            <button onclick="initGuest()">【2】ゲストとして読み込み・返答作成</button>
+            <button onclick="connectHost()">【3】ホスト：返答を読み込んで接続</button>
+        </div>
+    </div>
+
+    <div class="toolbar">
+        <div>
+            <button id="tool-pencil" class="tool-btn active" onclick="setTool('pencil')">✏️ 鉛筆</button>
+            <button id="tool-eraser" class="tool-btn" onclick="setTool('eraser')">🧽 消しゴム</button>
+        </div>
+        <div>
+            <label>線の太さ基準: <input type="range" id="lineWidth" min="1" max="20" value="5"></label>
+        </div>
+        <div style="font-size: 12px; color: #666;">※ペンタブレット等を使うと筆圧で太さが変わります</div>
+    </div>
+
+    <div class="canvas-container">
+        <div class="canvas-wrapper">
+            <div id="myTitle" class="canvas-label">自分専用 (黒枠)</div>
+            <canvas id="myCanvas" width="450" height="400"></canvas>
+        </div>
+        <div class="canvas-wrapper">
+            <div id="peerTitle" class="canvas-label">相手の専用 (閲覧のみ)</div>
+            <canvas id="peerCanvas" width="450" height="400"></canvas>
+        </div>
+        <div class="canvas-wrapper">
+            <div class="canvas-label">全員共有 (赤枠)</div>
+            <canvas id="publicCanvas" width="450" height="400"></canvas>
+        </div>
+    </div>
+
+    <script>
+        const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        let dc = null;
+        let isHost = false;
+
+        // ツール状態
+        let currentTool = 'pencil'; // 'pencil' or 'eraser'
+        let isDrawing = false;
+        let lastX = 0, lastY = 0;
+
+        const sdpArea = document.getElementById('sdpArea');
+        const statusDiv = document.getElementById('status');
+        const baseWidthInput = document.getElementById('lineWidth');
+
+        // キャンバス要素・コンテキスト
+        const myCanvas = document.getElementById('myCanvas');
+        const peerCanvas = document.getElementById('peerCanvas');
+        const publicCanvas = document.getElementById('publicCanvas');
+        const myCtx = myCanvas.getContext('2d');
+        const peerCtx = peerCanvas.getContext('2d');
+        const publicCtx = publicCanvas.getContext('2d');
+
+        // --- P2P接続処理 ---
+        async function initHost() {
+            isHost = true;
+            document.getElementById('myTitle').innerText = "ホスト専用 (黒枠)";
+            document.getElementById('peerTitle').innerText = "ゲストの画面 (閲覧のみ)";
+            dc = pc.createDataChannel("paintChannel");
+            setupDC();
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            pc.onicecandidate = e => { if (!e.candidate) { sdpArea.value = JSON.stringify(pc.localDescription); sdpArea.select(); statusDiv.innerText = "状態: 【1】ホスト情報生成。コピーして相手に渡してください。"; } };
+        }
+
+        async function initGuest() {
+            isHost = false;
+            document.getElementById('myTitle').innerText = "ゲスト専用 (黒枠)";
+            document.getElementById('peerTitle').innerText = "ホストの画面 (閲覧のみ)";
+            const offer = JSON.parse(sdpArea.value);
+            await pc.setRemoteDescription(offer);
+            const answer = await pc.createAnswer();
+            await pc.setLocal
